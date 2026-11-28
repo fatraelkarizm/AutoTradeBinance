@@ -128,6 +128,10 @@ def make_config(**overrides: Any) -> SimpleNamespace:
     values.setdefault("STOP_LOSS_CHECK_INTERVAL", timeframe)
     values.setdefault("TAKE_PROFIT_CHECK_INTERVAL", timeframe)
     values["QUOTE_CURRENCY"] = overrides.get("QUOTE_CURRENCY", values["CRYPTO_PAIR"].split("/")[1])
+    values.setdefault("TRADING_PAIRS", [values["CRYPTO_PAIR"]])
+    values.setdefault("ALLOWED_PAIRS", list(values["TRADING_PAIRS"]))
+    values.setdefault("SCAN_GAINERS_ENABLED", False)
+    values.setdefault("SCAN_LLM_CANDIDATES", 2)
     return SimpleNamespace(**values)
 
 

@@ -126,6 +126,7 @@ from src.indicators.volume.volume_indicators import (
 )
 from src.trading.data_models import ExitExecutionContext, MarketSnapshot
 from src.utils.data_utils import get_last_valid_value
+from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import (
     build_context_string_from_classified_values,
     build_context_string_from_technical_data,
@@ -2588,3 +2589,17 @@ def test_stochastic_matches_smoothed_percent_k_and_d():
     np.testing.assert_allclose(k_values[6:], smoothed)
     np.testing.assert_allclose(d_values[8:], [np.mean(smoothed[j - 2:j + 1]) for j in range(2, len(smoothed))])
     assert np.isnan(k_values[:6]).all() and np.isnan(d_values[:8]).all()
+
+
+def test_weekly_macro_survives_a_coin_younger_than_200_weeks():
+    rng = np.random.default_rng(1)
+    weeks = 60
+    close = np.cumsum(rng.normal(0, 1, weeks)) + 100
+    timestamps = np.arange(weeks) * 604_800_000.0 + 1.7e12
+    weekly = np.column_stack([timestamps, close, close + 1, close - 1, close, rng.uniform(1, 10, weeks)])
+
+    result = TechnicalCalculator(null_logger(), FormatUtils()).get_weekly_macro_indicators(weekly)
+
+    trend = result["weekly_macro_trend"]
+    assert trend["distance_from_200w_sma_pct"] is None
+    assert trend["trend_direction"] in {"Bullish", "Bearish", "Neutral"}

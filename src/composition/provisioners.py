@@ -51,7 +51,12 @@ from src.managers.persistence_manager import PersistenceManager
 from src.managers.post_mortem_repository import PostMortemRepository
 from src.managers.provider_health import ProviderHealth
 from src.managers.risk_manager import RiskManager
-from src.notifiers import ConsoleNotifier, DiscordNotifier
+from src.notifiers import (
+    ConsoleNotifier,
+    DiscordNotifier,
+    TelegramController,
+    TelegramNotifier,
+)
 from src.parsing.unified_parser import UnifiedParser
 from src.platforms.ai_providers import (
     BlockRunClient,
@@ -96,11 +101,13 @@ from src.trading import (
     TradingStatisticsService,
     TradingStrategy,
 )
+from src.trading.bot_control import BotControl
 from src.trading.guards.configured_symbol import ConfiguredSymbolGuard
 from src.trading.guards.max_position_size import MaxPositionSizeGuard
 from src.trading.guards.pipeline import GuardPipeline
 from src.trading.post_mortem import PostMortemService
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
+from src.trading.trading_mode import TradingMode
 from src.trading.vector_memory import VectorMemoryService, brain_store_path
 from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import build_exit_execution_context_from_config
@@ -635,12 +642,23 @@ class ProvisioningMixin:
             "post_mortem_repo": post_mortem_repo,
         }
 
-    async def _provision_notifiers(self, utils: dict) -> dict:
+    async def _provision_notifiers(self, utils: dict, session: aiohttp.ClientSession | None = None) -> dict:
 
         notifier = None
         task = None
 
-        if self.config.DISCORD_BOT_ENABLED and self.config.BOT_TOKEN_DISCORD:
+        if session is not None and self.config.TELEGRAM_BOT_TOKEN and self.config.TELEGRAM_CHAT_ID:
+            notifier = TelegramNotifier(
+                self.logger,
+                self.config,
+                utils["parser"],
+                utils["format_utils"],
+                session,
+                self.config.TELEGRAM_BOT_TOKEN,
+                str(self.config.TELEGRAM_CHAT_ID),
+            )
+            await notifier.start()
+        elif self.config.DISCORD_BOT_ENABLED and self.config.BOT_TOKEN_DISCORD:
             try:
                 import discord
 
@@ -747,6 +765,11 @@ class ProvisioningMixin:
 
         force_analysis_event = asyncio.Event()
         connection_manager = ConnectionManager()
+        trading_mode = TradingMode(
+            Path(self.config.DATA_DIR) / "trading" / "trading_mode.json", self.logger, self.config
+        )
+
+        bot_control = BotControl(Path(self.config.DATA_DIR) / "trading" / "bot_control.json", self.logger)
 
         dashboard_server = DashboardServer(
             brain_service=trading["brain_service"],
@@ -763,6 +786,7 @@ class ProvisioningMixin:
             port=self.config.DASHBOARD_PORT,
             post_mortem_repo=trading.get("post_mortem_repo"),
             connection_manager=connection_manager,
+            trading_mode=trading_mode,
         )
         trading["strategy"].set_dashboard_state(dashboard_server.dashboard_state)
 
@@ -770,5 +794,23 @@ class ProvisioningMixin:
             "dashboard_server": dashboard_server,
             "dashboard_state": dashboard_server.dashboard_state,
             "force_analysis_event": force_analysis_event,
+            "trading_mode": trading_mode,
+            "bot_control": bot_control,
         }
+
+    def _provision_telegram_controller(
+        self, notifier, trading_mode: TradingMode, bot_control: BotControl
+    ) -> asyncio.Task | None:
+
+        if not isinstance(notifier, TelegramNotifier):
+            return None
+        controller = TelegramController(
+            self.logger,
+            notifier,
+            trading_mode,
+            bot_control,
+            self.config.EXECUTOR_API_URL.replace("/decision", "/activity"),
+            self.config.QUOTE_CURRENCY,
+        )
+        return asyncio.create_task(controller.run())
 

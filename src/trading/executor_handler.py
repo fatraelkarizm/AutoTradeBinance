@@ -34,7 +34,9 @@ class ExecutorHandler:
         persistence: PersistenceManager,
         config: Any,
         logger: Logger,
+        trading_mode: Any = None,
     ) -> None:
+        self._trading_mode = trading_mode
         self._persistence = persistence
         self._config = config
         self.logger = logger
@@ -145,7 +147,7 @@ class ExecutorHandler:
             return str(val).strip().lower() in ("true", "1", "yes", "on")
 
         now = datetime.now(timezone.utc)
-        return {
+        payload = {
             "timestamp": now.isoformat(),
             "symbol": str(symbol),
             "signal": str(signal),
@@ -160,6 +162,9 @@ class ExecutorHandler:
             "confidence": str(strategy_decision.confidence) if strategy_decision.confidence else "MEDIUM",
             "reasoning": str(strategy_decision.reasoning or ""),
         }
+        if self._trading_mode is not None and self._trading_mode.mode == "aggressive":
+            payload["sizing"] = "risk"
+        return payload
 
     def _persist(self, payload: dict[str, Any]) -> None:
 

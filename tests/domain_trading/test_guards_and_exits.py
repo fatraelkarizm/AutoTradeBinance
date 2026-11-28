@@ -523,7 +523,7 @@ def test_configured_symbol_guard_rejects_any_other_pair(
     result = ConfiguredSymbolGuard().check(
         intent(symbol=symbol),
         capital=CAPITAL,
-        config=SimpleNamespace(CRYPTO_PAIR=CONFIG_PAIR),
+        config=SimpleNamespace(CRYPTO_PAIR=CONFIG_PAIR, TRADING_PAIRS=[CONFIG_PAIR], ALLOWED_PAIRS=[CONFIG_PAIR]),
     )
 
     assert result.passed is expected_passed

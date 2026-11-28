@@ -25,7 +25,16 @@ from .console_buffer import ConsoleBuffer
 from .dashboard_state import DashboardState
 from .docs import DOCS_ASSETS_DIR
 from .log_stream import LogStreamManager
-from .routers import brain, monitor, performance, settings, visuals, ws_router
+from .routers import (
+    brain,
+    mode,
+    monitor,
+    orders,
+    performance,
+    settings,
+    visuals,
+    ws_router,
+)
 from .routers.console import ConsoleRouter
 
 NO_STORE_HEADERS = (
@@ -50,6 +59,7 @@ class DashboardServer:
         port=8000,
         post_mortem_repo=None,
         connection_manager=None,
+        trading_mode=None,
     ):
         self.brain_service = brain_service
         self.vector_memory = vector_memory
@@ -60,6 +70,7 @@ class DashboardServer:
         self.persistence = persistence
         self.exchange_manager = exchange_manager
         self.post_mortem_repo = post_mortem_repo
+        self.trading_mode = trading_mode
         self.host = host
         self.port = port
         self.server_task = None
@@ -174,8 +185,18 @@ class DashboardServer:
             dashboard_state=self.dashboard_state,
             persistence=self.persistence,
         )
+        orders_router = orders.OrdersRouter(
+            config=self.config,
+            logger=self.logger,
+            persistence=self.persistence,
+            dashboard_state=self.dashboard_state,
+            trading_mode=self.trading_mode,
+        )
         visuals_router = visuals.VisualsRouter(analysis_engine=self.analysis_engine)
         settings_router = settings.SettingsRouter(logger=self.logger)
+        mode_router = mode.ModeRouter(
+            trading_mode=self.trading_mode, logger=self.logger, is_local=settings_router.is_local_request
+        )
         websocket_router = ws_router.WebSocketRouter(
             manager_instance=self.dashboard_state.connection_manager,
             config=self.config,
@@ -186,6 +207,8 @@ class DashboardServer:
         app.include_router(monitor_router.router)
         app.include_router(visuals_router.router)
         app.include_router(performance_router.router)
+        app.include_router(orders_router.router)
+        app.include_router(mode_router.router)
         app.include_router(settings_router.router)
         app.include_router(websocket_router.router)
 

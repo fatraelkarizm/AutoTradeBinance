@@ -116,7 +116,7 @@ def quote_asset(symbol: Any) -> str | None:
     text = str(symbol or "")
     if "/" not in text:
         return None
-    quote = text.rsplit("/", 1)[-1].strip()
+    quote = text.rsplit("/", 1)[-1].split(":", 1)[0].strip()
     return quote.upper() or None
 
 

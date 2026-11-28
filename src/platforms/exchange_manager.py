@@ -12,6 +12,9 @@ from src.utils.decorators import retry_async
 if TYPE_CHECKING:
     from src.config.loader import Config
 
+FUTURES_KEY = "binance:futures"
+FUTURES_EXCHANGE_ID = "binance"
+
 
 class ExchangeManager:
     def __init__(self, logger: Logger, config: "Config"):
@@ -87,6 +90,8 @@ class ExchangeManager:
     async def _load_exchange(self, exchange_id: str) -> ccxt.Exchange | None:
 
         self.logger.debug("Loading %s markets", exchange_id)
+        if exchange_id == FUTURES_KEY:
+            return await self._load_futures_exchange()
         try:
             try:
                 exchange_class = ccxt.__dict__[exchange_id]
@@ -118,6 +123,34 @@ class ExchangeManager:
         except Exception as e:  # noqa: BLE001
             self.logger.error("Failed to load %s markets: %s", exchange_id, e)
             return None
+
+    async def _load_futures_exchange(self) -> ccxt.Exchange | None:
+
+        try:
+            exchange_config = {
+                **self.exchange_config,
+                "options": {
+                    "defaultType": "swap",
+                    "fetchMarkets": {"types": ["linear"]},
+                    "fetchCurrencies": False,
+                },
+            }
+            if self.session:
+                exchange_config["session"] = self.session
+            exchange = ccxt.__dict__[FUTURES_EXCHANGE_ID](exchange_config)
+            await exchange.load_markets()
+            self.exchanges[FUTURES_KEY] = exchange
+            self.symbols_by_exchange[FUTURES_KEY] = set(exchange.symbols)
+            self.exchange_last_loaded[FUTURES_KEY] = datetime.now(timezone.utc)
+            self.logger.info("Loaded %s futures markets (%s symbols)", FUTURES_EXCHANGE_ID, len(exchange.symbols))
+            return exchange
+        except Exception as e:  # noqa: BLE001
+            self.logger.error("Failed to load %s futures markets: %s", FUTURES_EXCHANGE_ID, e)
+            return None
+
+    async def get_futures_exchange(self) -> ccxt.Exchange | None:
+
+        return await self._ensure_exchange_loaded(FUTURES_KEY)
 
     async def _ensure_exchange_loaded(self, exchange_id: str) -> ccxt.Exchange | None:
 
@@ -186,6 +219,13 @@ class ExchangeManager:
                 await asyncio.sleep(300)
 
     async def find_symbol_exchange(self, symbol: str) -> tuple[ccxt.Exchange | None, str | None]:
+
+        if ":" in symbol:
+            exchange = await self.get_futures_exchange()
+            if exchange is not None and symbol in self.symbols_by_exchange.get(FUTURES_KEY, set()):
+                return exchange, FUTURES_KEY
+            self.logger.warning("Futures symbol %s not found on %s futures", symbol, FUTURES_EXCHANGE_ID)
+            return None, None
 
         for exchange_id in self.exchange_names:
             try:

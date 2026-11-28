@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from src.analyzer.analysis_result_processor import PROVIDER_UNAVAILABLE_PREFIX
 from src.logger.logger import Logger
 from src.managers.cycle_metrics import DEFAULT_RELATIVE_PATH, append_cycle, load_cycles
 from src.managers.persistence_manager import PersistenceManager
@@ -21,6 +22,7 @@ from src.trading import (
     TradingMemoryService,
     TradingStatisticsService,
 )
+from src.trading.bot_control import BotControl
 from src.trading.cycle_state import (
     CycleCheckpointStore,
     hash_decision,
@@ -38,6 +40,9 @@ from src.trading.lifecycle import (
     CycleState,
     LifecycleProjection,
 )
+from src.trading.pair_scanner import PairScanner
+from src.trading.pair_selector import PairSelector
+from src.trading.trading_mode import ScanSettings, TradingMode
 from src.utils.decorators import retry_async_default
 from src.utils.time_utils import utc_and_local, utc_stamp
 from src.utils.timeframe_validator import TimeframeValidator
@@ -56,6 +61,7 @@ ERROR_WAIT_SHORT = 60
 ERROR_WAIT_LONG = 300
 REDDIT_REFRESH_SECONDS = 1800
 REDDIT_FIRST_SAMPLE_TIMEOUT = 180
+PROVIDER_ALERT_REPEAT_SECONDS = 3600
 
 ACTIONABLE_RECOMMENDATIONS = frozenset(
     {"BUY", "SELL", "LONG", "SHORT", "UPDATE", "CLOSE", "CLOSE_LONG", "CLOSE_SHORT"}
@@ -93,6 +99,10 @@ class BotServices:
     discord_task: asyncio.Task | None = None
     position_monitor_factory: Callable[[Any], PositionStatusMonitor] | None = None
     force_analysis_event: asyncio.Event | None = None
+    pair_scanner: PairScanner | None = None
+    pair_selector: PairSelector | None = None
+    trading_mode: TradingMode | None = None
+    bot_control: BotControl | None = None
 
 
 class CryptoTradingBot:
@@ -143,7 +153,18 @@ class CryptoTradingBot:
         self._analyzing_since: datetime | None = None
         self._active_tasks = set()
         self._force_analysis = services.force_analysis_event or asyncio.Event()
+        self._reanalysis_after_close_pending = False
+        self.pair_scanner = services.pair_scanner
+        self.pair_selector = services.pair_selector
+        self.trading_mode = services.trading_mode
+        if self.trading_mode is not None:
+            self.trading_mode.subscribe(self._on_mode_changed)
+        self.bot_control = services.bot_control
+        if self.bot_control is not None:
+            self.bot_control.subscribe(self._on_control_changed)
         self._discord_task = services.discord_task
+        self._provider_failure_since: float | None = None
+        self._provider_failure_alerted_at: float | None = None
 
         self.current_symbol: str | None = None
         self.current_timeframe: str | None = None
@@ -458,6 +479,10 @@ class CryptoTradingBot:
 
     async def run(self, symbol: str, timeframe: str | None = None):
 
+        open_position = self.trading_strategy.current_position
+        if open_position is not None:
+            self.config.register_dynamic_pairs([open_position.symbol])
+            symbol = open_position.symbol
         self.current_symbol = symbol
         requested_timeframe = timeframe or self.config.TIMEFRAME
         try:
@@ -509,8 +534,13 @@ class CryptoTradingBot:
 
         while self.running:
             try:
+                if self.bot_control is not None and self.bot_control.paused:
+                    self.logger.info("Trading is paused - no new analysis; open positions stay monitored")
+                    was_forced_wait = await self._wait_for_next_timeframe()
+                    is_regular_run = not was_forced_wait
+                    continue
                 check_count += 1
-                await self._execute_trading_check(check_count, force_news_update=is_regular_run, is_candle_close=is_regular_run)
+                await self._run_cycle(check_count, force_news_update=is_regular_run, is_candle_close=is_regular_run)
 
                 if not self.running:
                     break
@@ -525,6 +555,94 @@ class CryptoTradingBot:
             except Exception as e:  # noqa: BLE001
                 self.logger.error("Error in trading loop: %s", e)
                 await self._interruptible_sleep(ERROR_WAIT_SHORT)
+
+    async def _run_cycle(self, check_count: int, force_news_update: bool = True, is_candle_close: bool = True):
+
+        pairs = self.config.TRADING_PAIRS
+        scan = self._scan_settings()
+        if self.pair_scanner is None or (len(pairs) <= 1 and not scan.gainers):
+            await self._execute_trading_check(check_count, force_news_update, is_candle_close)
+            return
+        position = self.trading_strategy.current_position
+        if position is not None:
+            await self._switch_symbol(position.symbol)
+            await self._execute_trading_check(check_count, force_news_update, is_candle_close)
+            return
+        gainers: list[str] = []
+        if scan.gainers:
+            gainers = await self.pair_scanner.discover_gainers(
+                self.config.SCAN_GAINERS_MIN_PCT, self.config.SCAN_GAINERS_MIN_VOLUME_USD,
+                self.config.SCAN_GAINERS_MAX_PAIRS, exclude=pairs,
+            )
+            self.config.register_dynamic_pairs(gainers)
+        ranked = [item for item in await self.pair_scanner.rank(pairs, gainers) if item.score >= 0]
+        limit = scan.candidates
+        candidates = [item.symbol for item in ranked[:limit]]
+        if self.pair_selector is not None and self.config.SCAN_AI_SCREENER:
+            selection = await self.pair_selector.select(
+                ranked, limit, scan.min_quality,
+                self.config.SCAN_TARGET_MOVE_PCT, self.config.SCAN_STOP_MOVE_PCT,
+                volatility_sizing=scan.mode == "aggressive",
+                trend_aligned=scan.mode == "aggressive",
+            )
+            candidates = selection.picks
+            self.pair_scanner.last_selection = {
+                "used_ai": selection.used_ai, "summary": selection.summary, "picks": selection.picks,
+            }
+        if self.dashboard_state is not None:
+            self.dashboard_state.set_cached("pair_scan", self.pair_scanner.snapshot())
+        if not candidates:
+            self.logger.info("Rotation: no pair selected for a full analysis this candle")
+            return
+        for index, symbol in enumerate(candidates):
+            if not self.running:
+                return
+            if not await self._switch_symbol(symbol):
+                continue
+            self.logger.info("Rotation %d/%d: full analysis of %s", index + 1, len(candidates), symbol)
+            await self._execute_trading_check(
+                check_count, force_news_update and index == 0, is_candle_close
+            )
+            if self.trading_strategy.current_position is not None:
+                return
+
+    def _scan_settings(self) -> ScanSettings:
+
+        if self.trading_mode is not None:
+            return self.trading_mode.scan_settings()
+        return ScanSettings(
+            mode="normal",
+            gainers=self.config.SCAN_GAINERS_ENABLED,
+            min_quality=self.config.SCAN_MIN_SETUP_QUALITY,
+            candidates=self.config.SCAN_LLM_CANDIDATES,
+        )
+
+    def _on_control_changed(self, paused: bool) -> None:
+
+        if not paused:
+            self._force_analysis.set()
+
+    def _on_mode_changed(self, mode: str) -> None:
+
+        self.logger.warning("Trading mode is now %s - scanning again without waiting for the candle", mode.upper())
+        self._reanalysis_after_close_pending = True
+        self._force_analysis.set()
+
+    async def _switch_symbol(self, symbol: str) -> bool:
+
+        if symbol == self.current_symbol and self.current_exchange is not None:
+            return True
+        exchange, exchange_id = await self.exchange_manager.find_symbol_exchange(symbol)
+        if exchange is None:
+            self.logger.warning("Rotation: %s is not listed on any configured exchange — skipped", symbol)
+            return False
+        self.current_symbol = symbol
+        self.current_exchange = exchange
+        self.market_analyzer.initialize_for_symbol(
+            symbol=symbol, exchange=exchange, timeframe=self.current_timeframe
+        )
+        self.logger.info("Switched analysis to %s on %s", symbol, exchange_id)
+        return True
 
     async def _execute_trading_check(self, check_count: int, force_news_update: bool = True, is_candle_close: bool = True):
 
@@ -556,6 +674,7 @@ class CryptoTradingBot:
         stage_marks["context"] = time.perf_counter()
         result = await self.market_analyzer.analyze_market(**context_data)
         stage_marks["analysis"] = time.perf_counter()
+        await self._report_provider_health(result.get("error"))
         if "error" in result:
             self.logger.error("Analysis failed: %s", result["error"])
             self._cycle_checkpoints.record(
@@ -882,6 +1001,37 @@ class CryptoTradingBot:
         except Exception as e:  # noqa: BLE001
             self.logger.warning("Failed to send the unconfirmed-intent alert: %s", e)
 
+    async def _report_provider_health(self, error: Any) -> None:
+
+        now = time.monotonic()
+        failing = isinstance(error, str) and error.startswith(PROVIDER_UNAVAILABLE_PREFIX)
+        if failing:
+            if self._provider_failure_since is None:
+                self._provider_failure_since = now
+            last = self._provider_failure_alerted_at
+            if last is not None and now - last < PROVIDER_ALERT_REPEAT_SECONDS:
+                return
+            self._provider_failure_alerted_at = now
+            message = (
+                f"⚠️ **AI provider down** — no analysis this cycle: {error}. "
+                "No new trades are opened until it answers again; open positions keep their "
+                "exchange SL/TP. If it says insufficient_credits, top up the provider."
+            )
+        else:
+            if self._provider_failure_since is None:
+                return
+            minutes = (now - self._provider_failure_since) / 60.0
+            self._provider_failure_since = None
+            self._provider_failure_alerted_at = None
+            message = f"✅ **AI provider back** — analysis is running again after {minutes:.0f} min of failures."
+        self.logger.warning("Provider health: %s", message)
+        if self.discord_notifier is None:
+            return
+        try:
+            await self.discord_notifier.send_message(message, channel_id=self.config.MAIN_CHANNEL_ID)
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("Failed to send the provider health alert: %s", e)
+
     async def _report_rejected_intent(self) -> None:
 
         alert = self.trading_strategy.take_rejected_intent_alert()
@@ -1128,6 +1278,9 @@ class CryptoTradingBot:
             position_context = f"{position_context}\n\n{statistics_context}"
 
         previous_data = await self.persistence.async_load_previous_response()
+        previous_symbol = previous_data.get("symbol") if previous_data else None
+        if previous_symbol and previous_symbol != self.current_symbol:
+            previous_data = None
         previous_response = previous_data.get("response") if previous_data else None
         previous_indicators = previous_data.get("technical_indicators") if previous_data else None
 
@@ -1234,7 +1387,9 @@ class CryptoTradingBot:
         if raw_response:
             technical_data = result.get("technical_data")
             generated_prompt = result.get("generated_prompt")
-            await self.persistence.async_save_previous_response(raw_response, technical_data, generated_prompt)
+            await self.persistence.async_save_previous_response(
+                raw_response, technical_data, generated_prompt, symbol=self.current_symbol
+            )
 
     def _patch_rejected_signal_in_response(
         self, result: dict[str, Any], decision: TradeDecision
@@ -1361,6 +1516,10 @@ class CryptoTradingBot:
 
         if respect_force_analysis:
             self._force_analysis.clear()
+            if self._reanalysis_after_close_pending:
+                self._reanalysis_after_close_pending = False
+                self.logger.info("Position closed during the last cycle - analysing again without waiting")
+                return True
 
         try:
             while self.running:
@@ -1370,6 +1529,7 @@ class CryptoTradingBot:
 
                 if respect_force_analysis and self._force_analysis.is_set():
                     self._force_analysis.clear()
+                    self._reanalysis_after_close_pending = False
                     self.logger.info("Force analysis triggered - interrupting wait")
                     return True
 
@@ -1381,6 +1541,14 @@ class CryptoTradingBot:
             return False
 
         return False
+
+    def request_reanalysis_after_close(self) -> None:
+
+        if not self.config.REANALYZE_AFTER_CLOSE:
+            return
+        self.logger.info("Position closed - requesting an immediate re-analysis")
+        self._reanalysis_after_close_pending = True
+        self._force_analysis.set()
 
     async def _force_analysis_now(self):
 

@@ -267,7 +267,7 @@ class MarketFormatter:
             return ""
 
         base_currency = symbol.split("/")[0] if "/" in symbol else ""
-        quote_currency = symbol.split("/")[1] if "/" in symbol else ""
+        quote_currency = symbol.split("/")[1].split(":")[0] if "/" in symbol else ""
 
         lines = [f"## {symbol} Live Order Book Snapshot:"]
         lines.append(f"  • Snapshot Timestamp: {self._format_snapshot_timestamp(order_book.get('timestamp'))}")

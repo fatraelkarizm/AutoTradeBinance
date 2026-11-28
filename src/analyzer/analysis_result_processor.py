@@ -19,6 +19,9 @@ if TYPE_CHECKING:
     from src.managers.model_manager import ModelManager
 
 
+PROVIDER_UNAVAILABLE_PREFIX = "AI provider unavailable: "
+
+
 class AnalysisResultProcessor:
     def __init__(
         self,
@@ -78,18 +81,29 @@ class AnalysisResultProcessor:
         cleaned_response = self._clean_response(complete_response)
 
         parsed_response = self.unified_parser.parse_ai_response(cleaned_response)
+        provider_error = self.unified_parser.provider_error(parsed_response)
+        if provider_error:
+            self.logger.error("AI provider returned no analysis (%s) — cycle skipped, no retry", provider_error)
+            return {"error": f"{PROVIDER_UNAVAILABLE_PREFIX}{provider_error}", "raw_response": cleaned_response}
 
-        if not self.unified_parser.validate_ai_response(parsed_response):
-            self.logger.warning("Invalid response format from AI model")
-            return {
-                "error": "Invalid response format",
-                "raw_response": cleaned_response
-            }
-        parse_failed = bool(parsed_response.get("parse_error"))
-        problems = (
-            validate_decision_payload(parsed_response)
-            if isinstance(parsed_response.get("analysis"), dict) and not parse_failed else []
-        )
+        shape_valid = self.unified_parser.validate_ai_response(parsed_response)
+        if not shape_valid or parsed_response.get("parse_error"):
+            diagnosis = self._missing_decision_diagnosis(cleaned_response)
+            self.logger.warning(
+                "Invalid response format from AI model (%s, %d chars) — asking once more for the decision object",
+                diagnosis, len(cleaned_response),
+            )
+            problems = [
+                (
+                    f"the reply has no parseable decision object ({diagnosis}); keep the prose short "
+                    "and end with exactly one ```json block holding the full decision object"
+                )
+            ]
+        else:
+            problems = (
+                validate_decision_payload(parsed_response)
+                if isinstance(parsed_response.get("analysis"), dict) else []
+            )
         if problems:
             self.logger.warning(
                 "AI response contract violation: %s — asking once more with the violations",
@@ -132,6 +146,16 @@ class AnalysisResultProcessor:
             await self._decision_gate.review(parsed_response, self.context)
 
         return self._format_analysis_response(parsed_response, cleaned_response)
+
+    @staticmethod
+    def _missing_decision_diagnosis(response: str) -> str:
+        if not response.strip():
+            return "empty reply"
+        if "```json" not in response and "{" not in response:
+            return "prose without a JSON object"
+        if response.count("```json") > response.count("```") - response.count("```json"):
+            return "JSON block never closed, likely truncated at the output cap"
+        return "malformed JSON"
 
     def _log_analysis_result(self, parsed_response: dict[str, Any]) -> None:
 

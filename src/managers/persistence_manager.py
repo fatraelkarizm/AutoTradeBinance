@@ -408,7 +408,8 @@ class PersistenceManager:
         self,
         response: str,
         technical_data: dict[str, Any] | None = None,
-        prompt: str | None = None
+        prompt: str | None = None,
+        symbol: str | None = None,
     ) -> None:
 
         try:
@@ -425,6 +426,8 @@ class PersistenceManager:
 
             if prompt:
                 data_to_save["prompt"] = prompt
+            if symbol:
+                data_to_save["symbol"] = symbol
 
             data_to_save = serialize_for_json(data_to_save)
 
@@ -438,10 +441,11 @@ class PersistenceManager:
         self,
         response: str,
         technical_data: dict[str, Any] | None = None,
-        prompt: str | None = None
+        prompt: str | None = None,
+        symbol: str | None = None,
     ) -> None:
 
-        await asyncio.to_thread(self.save_previous_response, response, technical_data, prompt)
+        await asyncio.to_thread(self.save_previous_response, response, technical_data, prompt, symbol)
 
     def save_latest_decision(self, decision_data: dict[str, Any]) -> None:
 
@@ -497,7 +501,8 @@ class PersistenceManager:
                 return {
                     "response": text_analysis,
                     "technical_indicators": technical_indicators if technical_indicators else None,
-                    "timestamp": data.get("timestamp")
+                    "timestamp": data.get("timestamp"),
+                    "symbol": data.get("symbol"),
                 }
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error loading previous response: %s", e)

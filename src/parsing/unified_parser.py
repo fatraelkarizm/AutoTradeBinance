@@ -9,6 +9,9 @@ from pydantic import ValidationError
 from src.logger.logger import Logger
 from src.platforms.ai_providers.response_models import TradingAnalysisResponseModel
 
+PROVIDER_ERROR_PREFIX = "Analysis unavailable: "
+PROVIDER_ERROR_SUFFIX = ". Please try again later."
+
 
 class UnifiedParser:
     def __init__(self, logger: Logger, format_utils=None):
@@ -232,11 +235,21 @@ class UnifiedParser:
 
 
     @staticmethod
+    def provider_error(parsed: dict[str, Any]) -> str | None:
+        analysis = parsed.get("analysis")
+        if not isinstance(analysis, dict) or analysis.get("signal"):
+            return None
+        summary = analysis.get("summary")
+        if not isinstance(summary, str) or not summary.startswith(PROVIDER_ERROR_PREFIX):
+            return None
+        return summary[len(PROVIDER_ERROR_PREFIX):].removesuffix(PROVIDER_ERROR_SUFFIX)
+
+    @staticmethod
     def format_error_response(error_message: str) -> str:
 
         json_fallback = {
             "analysis": {
-                "summary": f"Analysis unavailable: {error_message}. Please try again later.",
+                "summary": f"{PROVIDER_ERROR_PREFIX}{error_message}{PROVIDER_ERROR_SUFFIX}",
             }
         }
         return f"```json\n{json.dumps(json_fallback, indent=2)}\n```\n\nThe analysis failed due to a technical issue. Please try again later."

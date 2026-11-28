@@ -16,6 +16,7 @@ from ..formatters import (
     MarketOverviewFormatter,
     TechnicalFormatter,
 )
+from .scalping_playbook import ScalpingPlaybook
 from .template_manager import TemplateManager
 from .untrusted_context import make_nonce, sanitize_external_text, wrap_untrusted
 
@@ -40,6 +41,7 @@ class PromptBuilder:
     ) -> None:
 
         self.logger = logger
+        self.trading_mode: Any = None
         self.custom_instructions: list[str] = []
         self.context: AnalysisContext | None = None
         self.config = config
@@ -598,7 +600,15 @@ class PromptBuilder:
             timeframe=self.timeframe,
         )
 
-        return f"{base_prompt}\n\n{decision_rules}\n\n{analysis_steps}\n\n{response_template}"
+        return self._with_playbook(
+            f"{base_prompt}\n\n{decision_rules}\n\n{analysis_steps}\n\n{response_template}"
+        )
+
+    def _with_playbook(self, prompt: str) -> str:
+
+        if self.trading_mode is not None and self.trading_mode.mode == "aggressive":
+            return f"{prompt}\n\n{ScalpingPlaybook.render()}"
+        return prompt
 
     def add_custom_instruction(self, instruction: str) -> None:
 

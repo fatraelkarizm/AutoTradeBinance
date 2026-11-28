@@ -1077,3 +1077,35 @@ def test_execution_note_reports_a_pending_command_as_not_confirmed() -> None:
     assert "local state" in pending_note.lower() or "do NOT count" in pending_note
     assert confirmed_note is None, "a confirmed command is an execution — no disclaimer"
     assert missing_note is None, "no intent layer (test double) keeps the legacy behaviour"
+
+
+async def test_a_provider_outage_alerts_once_and_reports_the_recovery():
+    harness = trading_check_bot()
+    harness.discord_notifier.send_message = AsyncMock()
+    harness.market_analyzer.analyze_market = AsyncMock(
+        return_value={"error": "AI provider unavailable: insufficient_credits: Error code: 402"}
+    )
+
+    await harness.bot._execute_trading_check(check_count=1)
+    await harness.bot._execute_trading_check(check_count=2)
+
+    alerts = [call.args[0] for call in harness.discord_notifier.send_message.await_args_list]
+    assert len(alerts) == 1 and "AI provider down" in alerts[0] and "insufficient_credits" in alerts[0]
+
+    harness.market_analyzer.analyze_market = AsyncMock(
+        return_value={"analysis": {"signal": "HOLD", "confidence": 60, "reasoning": "Quiet."}}
+    )
+    await harness.bot._execute_trading_check(check_count=3)
+
+    alerts = [call.args[0] for call in harness.discord_notifier.send_message.await_args_list]
+    assert len(alerts) == 2 and "AI provider back" in alerts[1]
+
+
+async def test_an_ordinary_analysis_error_sends_no_provider_alert():
+    harness = trading_check_bot()
+    harness.discord_notifier.send_message = AsyncMock()
+    harness.market_analyzer.analyze_market = AsyncMock(return_value={"error": "Invalid response format"})
+
+    await harness.bot._execute_trading_check(check_count=1)
+
+    harness.discord_notifier.send_message.assert_not_awaited()

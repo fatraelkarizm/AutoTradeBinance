@@ -194,6 +194,9 @@ class SettingsRouter:
         referer = request.headers.get("referer", "")
         return not referer or self._origin_is_local(referer)
 
+    def is_local_request(self, request: Request) -> bool:
+        return self._client_is_local(request)
+
     def _denied(self, request: Request) -> JSONResponse | None:
         if self._client_is_local(request):
             return None

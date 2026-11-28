@@ -28,6 +28,39 @@ ai_chart_candle_limit = 125
 # Discord notifications (analysis posts + old-message cleanup); needs BOT_TOKEN_DISCORD and
 # MAIN_CHANNEL_ID from the environment.
 discord_bot = false
+# true = when a position closes (exchange stop/target, reference exit), run the next analysis
+# immediately instead of waiting for the next candle close. Every extra analysis is an LLM call.
+reanalyze_after_close = false
+# Extra pairs to rotate through (comma-separated CCXT symbols); crypto_pair is always included.
+# Empty = single-pair mode. While flat, every pair is scored from ADX, volume and ATR each candle
+# (no LLM call) and the best scan_llm_candidates pairs get a full analysis until one trades.
+# While a position is open the bot only analyses that position's pair.
+scan_pairs =
+# true = also scan the Binance USDT perpetuals that are pumping right now (momentum scalping). Candidates
+# come from the 24h ticker list: change >= scan_gainers_min_pct, 24h quote volume >= scan_gainers_min_volume_usd,
+# crypto underlyings only, strongest first, at most scan_gainers_max_pairs per candle. They are analysed from
+# futures market data (symbols like BITO/USDT:USDT); they need no spot listing.
+scan_gainers = false
+# Starting trading mode; the dashboard (Orders tab) switches it live and remembers the choice in
+# data/trading/trading_mode.json. normal = the scan_* values in this section. aggressive = scalping:
+# top gainers are always scanned and scan_aggressive_min_quality / scan_aggressive_candidates replace
+# scan_min_setup_quality / scan_llm_candidates.
+trading_mode = normal
+scan_aggressive_min_quality = 50
+scan_aggressive_candidates = 3
+scan_gainers_min_pct = 10
+scan_gainers_min_volume_usd = 20000000
+scan_gainers_max_pairs = 5
+scan_llm_candidates = 2
+# true = one extra LLM call per candle compares ALL scanned pairs side by side (bias, setup quality, reason)
+# and picks which ones get the full analysis; nothing is analysed when no pair reaches the quality floor.
+# false = the deterministic scan score alone picks the top scan_llm_candidates pairs.
+scan_ai_screener = true
+scan_min_setup_quality = 60
+# Approximate price move of the take-profit and of the stop, told to the screener so it prefers pairs
+# that can travel that far (match them to the executor's TAKE_PROFIT_USD / MAX_LOSS_USD at your size).
+scan_target_move_pct = 0.8
+scan_stop_move_pct = 0.6
 # Adds the CoinGecko project description to the prompt (costs extra tokens)
 include_coin_description = false
 # spot = BUY/SELL signals, futures = LONG/SHORT signals with leverage
@@ -344,6 +377,8 @@ googleai/gemini-3-flash-preview = 1048576
 openrouter/google/gemini-3-flash-preview = 1048576
 openrouter/deepseek/deepseek-v4.1-flash = 1048576
 opencode/deepseek-v4.1-flash = 1000000
+opencode/DeepSeek-V4.1-Flash-1017 = 1048576
+opencode/GLM-5.3 = 1048576
 # Uncomment together with the matching opencode_model / opencode_fallback_model:
 # opencode/glm-5.3-flash = 1000000
 # opencode/gemini-4-argon = 1048576

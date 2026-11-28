@@ -1785,3 +1785,16 @@ class TestReportedCost:
         assert response is not None
         assert response.usage is not None
         assert response.usage.reported_cost is None
+
+
+def test_exhausted_provider_credits_are_named_instead_of_left_unhandled():
+    client = _opencode_client()
+    error = Exception(
+        "Error code: 402 - {'error': {'code': 402, 'message': 'insufficient credits for this request, "
+        "please top up', 'type': 'insufficient_credits'}}"
+    )
+
+    response = client.handle_common_errors(error)
+
+    assert response is not None
+    assert response.error is not None and response.error.startswith("insufficient_credits:")

@@ -67,6 +67,7 @@ class MonitorRouter:
                 "source": "memory",
                 "timestamp": self.analysis_engine.last_response_timestamp,
                 "validation": self.analysis_engine.last_response_validation,
+                "decision": self.analysis_engine.last_decision,
             }
         data = await asyncio.to_thread(self._load_prev_response_sync)
         if data:

@@ -1,7 +1,7 @@
 import { initPerformanceChart, updatePerformanceData } from './modules/performance_chart.js?v=5.6';
 import { initDecisionPanel, updateDecisionPanel } from './modules/decision_panel.js?v=3.2';
 import { initRulesPanel, updateRulesPanel } from './modules/rules_panel.js?v=1.2';
-import { updateLogs } from './modules/log_viewer.js?v=5.0';
+import { updateLogs } from './modules/log_viewer.js?v=5.2';
 import { updateVisuals } from './modules/visuals.js?v=4.9';
 import { initVectorPanel, updateVectorData } from './modules/vector_panel.js?v=5.6';
 import { initFullscreen } from './modules/fullscreen.js?v=5.0';
@@ -13,6 +13,9 @@ import { initStatisticsPanel, updateStatisticsData } from './modules/statistics_
 import { initNewsPanel, updateNewsData } from './modules/news_panel.js?v=5.0';
 import { initLessonsPanel, updateLessonsPanel } from './modules/lessons_panel.js?v=1.2';
 import { initConsolePanel } from './modules/console_panel.js?v=1.4';
+import { initOrdersPanel, updateOrdersPanel } from './modules/orders_panel.js?v=1.8';
+
+const ORDERS_POLL_INTERVAL = 5000;
 
 const state = {
     isConnected: false,
@@ -176,6 +179,7 @@ async function updateFastLane() {
     await fetchBrainStatus();
     await updatePositionData();
     updateLifecyclePanel();
+    await updateOrdersPanel();
 }
 
 async function updateSlowLane() {
@@ -246,6 +250,7 @@ function initApp() {
     _safeInit('initNewsPanel', initNewsPanel);
     _safeInit('initLessonsPanel', initLessonsPanel);
     _safeInit('initConsolePanel', initConsolePanel);
+    _safeInit('initOrdersPanel', initOrdersPanel);
     _safeInit('initWebSocket', initWebSocket);
     _safeInit('initUI', initUI);
     _safeInit('startCountdownLoop', startCountdownLoop);
@@ -254,6 +259,12 @@ function initApp() {
 
     setInterval(() => { if (!document.hidden) _runSafely('updateFastLane', updateFastLane); }, state.fastPollInterval);
     setInterval(() => { if (!document.hidden) _runSafely('updateSlowLane', updateSlowLane); }, state.slowPollInterval);
+    setInterval(() => {
+        const ordersTab = document.getElementById('tab-orders');
+        if (!document.hidden && ordersTab && ordersTab.classList.contains('active')) {
+            _runSafely('updateOrdersPanel', updateOrdersPanel);
+        }
+    }, ORDERS_POLL_INTERVAL);
 
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {

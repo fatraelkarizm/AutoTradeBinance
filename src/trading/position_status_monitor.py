@@ -55,6 +55,7 @@ class PositionStatusMonitor:
         reference_exits_enabled: Callable[[], bool] | None = None,
         reference_exit_check_seconds: float = DEFAULT_REFERENCE_CHECK_SECONDS,
         forward_local_close: Callable[[], Awaitable[Any]] | None = None,
+        on_position_closed: Callable[[], None] | None = None,
     ) -> None:
         self.logger = logger
         self.config = config
@@ -75,6 +76,7 @@ class PositionStatusMonitor:
         )
         self.reference_exit_check_seconds = max(0.0, float(reference_exit_check_seconds))
         self.forward_local_close = forward_local_close
+        self.on_position_closed = on_position_closed
         self._task: asyncio.Task | None = None
         self._position_close_lock = asyncio.Lock()
         self._last_reconcile_at: datetime | None = None
@@ -377,6 +379,8 @@ class PositionStatusMonitor:
 
         self.logger.info("Position closed: %s", close_reason)
         await self.exit_monitor.clear_state(self.persistence)
+        if self.on_position_closed is not None:
+            self.on_position_closed()
         if asyncio.current_task() is not self._task:
             await self.stop()
 
@@ -489,6 +493,8 @@ class PositionStatusMonitor:
                     break
                 if not self.trading_strategy.current_position:
                     self.logger.debug("Position closed after the exchange sync, stopping status updates")
+                    if self.on_position_closed is not None:
+                        self.on_position_closed()
                     break
 
                 try:
@@ -505,6 +511,8 @@ class PositionStatusMonitor:
                     await self.check_reference_exits(current_price)
                     if not self.trading_strategy.current_position:
                         self.logger.debug("Position closed after the exit checks, stopping status updates")
+                        if self.on_position_closed is not None:
+                            self.on_position_closed()
                         break
 
                     if self.notifier and self.trading_strategy.current_position and current_price is not None and self.exit_monitor.is_status_due(now, state):

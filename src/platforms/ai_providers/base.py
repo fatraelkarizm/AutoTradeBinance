@@ -191,6 +191,11 @@ class BaseAIClient(ABC):
 
         error_message_sanitized = self._sanitize_error_message(error_message_raw)
 
+        if "insufficient_credits" in error_message_lower or "insufficient credits" in error_message_lower or (
+            "error code: 402" in error_message_lower
+        ):
+            self.logger.error("Provider credits exhausted: %s", error_message_sanitized)
+            return ChatResponseModel.from_error(f"insufficient_credits: {error_message_sanitized}")
         if "quota" in error_message_lower or "rate limit" in error_message_lower or (
             "resource_exhausted" in error_message_lower
         ):

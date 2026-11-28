@@ -349,19 +349,21 @@ class TechnicalCalculator:
             elif all(smas[i] <= smas[i+1] for i in range(len(smas)-1)):
                 analysis["weekly_sma_alignment"] = "Bearish (Descending)"
 
+        distance_200w = analysis["distance_from_200w_sma_pct"]
+        has_200w = distance_200w is not None
         bullish = sum([
-            analysis["price_above_200w_sma"],
+            has_200w and analysis["price_above_200w_sma"],
             analysis["sma_50w_vs_200w"] == "Bullish",
             analysis["golden_cross"],
             analysis["weekly_sma_alignment"] == "Bullish (Ascending)",
-            analysis.get("distance_from_200w_sma_pct", 0) > 20
+            has_200w and distance_200w > 20
         ])
         bearish = sum([
-            not analysis["price_above_200w_sma"],
+            has_200w and not analysis["price_above_200w_sma"],
             analysis["sma_50w_vs_200w"] == "Bearish",
             analysis["death_cross"],
             analysis["weekly_sma_alignment"] == "Bearish (Descending)",
-            analysis.get("distance_from_200w_sma_pct", 0) < -20
+            has_200w and distance_200w < -20
         ])
 
         total = bullish + bearish

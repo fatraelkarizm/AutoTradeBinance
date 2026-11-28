@@ -39,3 +39,5 @@ scripts/start_script_futures.ps1
 
 # Local capture workspace for README screenshots
 docs/assets/raw/
+
+backups/

@@ -96,6 +96,7 @@ def make_processor(*, supports_image: bool = True, chart_error: Exception | None
     unified_parser = MagicMock()
     unified_parser.parse_ai_response.return_value = {"analysis": {"signal": "HOLD", "trend": {}}}
     unified_parser.validate_ai_response.return_value = True
+    unified_parser.provider_error.return_value = None
 
     return AnalysisResultProcessor(
         model_manager=model_manager,
@@ -377,8 +378,32 @@ async def test_process_analysis_returns_error_payload_when_validation_fails():
 
     result = await processor.process_analysis(system_prompt="system", prompt="prompt")
 
-    assert result["error"] == "Invalid response format"
+    assert result["error"] == "Invalid response format after contract retry"
     assert "raw_response" in result
+    assert processor.model_manager.send_prompt_streaming.await_count == 2
+
+
+async def test_a_reply_without_a_decision_object_is_retried_once_instead_of_lost():
+    processor = make_processor(supports_image=False)
+    processor.model_manager.send_prompt_streaming = AsyncMock(
+        side_effect=["long prose with no decision", VALID_ANALYSIS_RESPONSE]
+    )
+    processor.unified_parser.validate_ai_response.side_effect = [False, True]
+
+    result = await processor.process_analysis(system_prompt="system", prompt="prompt")
+
+    assert "error" not in result
+    retry_prompt = processor.model_manager.send_prompt_streaming.await_args_list[1].kwargs["prompt"]
+    assert "prose without a JSON object" in retry_prompt
+
+
+def test_the_missing_decision_diagnosis_names_a_truncated_block():
+    diagnose = AnalysisResultProcessor._missing_decision_diagnosis
+
+    assert diagnose("") == "empty reply"
+    assert diagnose("only words") == "prose without a JSON object"
+    assert "truncated" in diagnose('notes ```json {"analysis": {"sig')
+    assert diagnose('```json {"analysis": } ```') == "malformed JSON"
 
 
 def json_object_reply(signal: str = "HOLD") -> str:
@@ -449,7 +474,7 @@ async def test_the_gate_line_lands_above_the_narrative_and_the_block_still_parse
     assert result["decision_gate"]["multiplier"] == 0.5
 
 
-async def test_reply_without_a_json_block_falls_back_without_a_second_request():
+async def test_reply_without_a_json_block_is_asked_once_more_then_falls_back():
     processor, model_manager = make_json_parser_processor(NARRATIVE_ONLY)
 
     result = await processor.process_analysis(system_prompt="system", prompt="prompt")
@@ -457,7 +482,7 @@ async def test_reply_without_a_json_block_falls_back_without_a_second_request():
     assert result["parse_error"] == "Failed to parse response"
     assert result["response_validation"]["status"] == "invalid"
     assert result["raw_response"] == NARRATIVE_ONLY
-    model_manager.send_prompt_streaming.assert_awaited_once()
+    assert model_manager.send_prompt_streaming.await_count == 2
 
 
 def test_invocation_result_error_surface():
@@ -696,3 +721,37 @@ class TestNonObjectTrendField:
 
         assert isinstance(parsed["analysis"]["trend"], dict)
         assert "_trend_validation" in parsed["analysis"]
+
+
+async def test_a_fallback_parse_is_retried_once_instead_of_becoming_a_silent_hold():
+    processor = make_processor(supports_image=False)
+    processor.model_manager.send_prompt_streaming = AsyncMock(
+        side_effect=["```json {\"analysis\": ", VALID_ANALYSIS_RESPONSE]
+    )
+    processor.unified_parser.parse_ai_response.side_effect = [
+        {"analysis": {"signal": "HOLD"}, "parse_error": "Failed to parse response"},
+        {"analysis": {"signal": "HOLD", "trend": {}}},
+    ]
+
+    await processor.process_analysis(system_prompt="system", prompt="prompt")
+
+    assert processor.model_manager.send_prompt_streaming.await_count == 2
+    retry_prompt = processor.model_manager.send_prompt_streaming.await_args_list[1].kwargs["prompt"]
+    assert "truncated" in retry_prompt
+
+
+async def test_a_provider_error_is_reported_once_instead_of_retried_into_a_fake_hold():
+    error_reply = UnifiedParser.format_error_response(
+        "insufficient_credits: Error code: 402 - insufficient credits for this request, please top up"
+    )
+    processor, model_manager = make_json_parser_processor(error_reply)
+
+    result = await processor.process_analysis(system_prompt="system", prompt="prompt")
+
+    assert result["error"].startswith("AI provider unavailable: insufficient_credits")
+    model_manager.send_prompt_streaming.assert_awaited_once()
+
+
+def test_a_real_decision_is_never_mistaken_for_a_provider_error():
+    assert UnifiedParser.provider_error({"analysis": {"signal": "HOLD", "summary": "Analysis unavailable: x"}}) is None
+    assert UnifiedParser.provider_error({"analysis": {"summary": "quiet market"}}) is None

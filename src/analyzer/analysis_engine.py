@@ -92,6 +92,7 @@ class AnalysisEngine:
         self.last_llm_response: str | None = None
         self.last_response_timestamp: str | None = None
         self.last_response_validation: dict[str, Any] | None = None
+        self.last_decision: dict[str, Any] | None = None
         self.last_chart_buffer: io.BytesIO | None = None
 
     def initialize_for_symbol(self, symbol: str, exchange, timeframe=None) -> None:
@@ -553,6 +554,8 @@ class AnalysisEngine:
         self.last_llm_response = result.get("raw_response")
         self.last_response_timestamp = datetime.now(timezone.utc).isoformat()
         self.last_response_validation = result.get("response_validation")
+        analysis = result.get("analysis")
+        self.last_decision = analysis if isinstance(analysis, dict) else None
         return result
 
     async def _generate_chart_image(self) -> io.BytesIO | None:

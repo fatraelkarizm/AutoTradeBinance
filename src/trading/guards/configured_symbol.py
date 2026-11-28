@@ -11,8 +11,9 @@ class ConfiguredSymbolGuard:
     def check(self, intent, /, *, capital: float, config) -> GuardResult:
         symbol = intent.symbol
         configured_symbol = config.CRYPTO_PAIR
+        allowed = config.ALLOWED_PAIRS
 
-        if symbol != configured_symbol:
+        if symbol not in allowed:
             return GuardResult(
                 guard_name=self.name,
                 passed=False,

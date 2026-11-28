@@ -18,6 +18,20 @@ loopback-only and never promises hot reload. Hand-editing the file remains suppo
 |---------|---------|-------------|
 | `crypto_pair` | `BTC/USDT` (the template ships `BTC/USDC`) | Any CCXT market the exchange lists; `ConfiguredSymbolGuard` rejects a decision that names another pair. The landing page's status pill is the only copy of this value outside the config, so change both together |
 | `timeframe` | required | Analysis candle timeframe. No default: startup aborts naming the key when it is missing. 4h is the frame the bot was designed and tested for; smaller frames degrade signal quality. The prompt's trend labels and the brain's decay/freshness/reflection windows all derive from this value |
+| `scan_pairs` | | `[general]`. Extra CCXT symbols the bot rotates through; `crypto_pair` is always included and the guards accept every listed pair. While flat, `PairScanner` scores each pair from ADX, volume ratio, ATR% and short momentum (no LLM call) and the best `scan_llm_candidates` pairs are analysed in turn until one produces a position. While a position is open only its pair is analysed. The previous-analysis context is reused only for the same symbol. Brain memory stays one store keyed by `crypto_pair` |
+| `scan_gainers` | false | `[general]`. Adds the current top 24h gainers among Binance USDT perpetuals to the scan universe, analysed from futures market data (`COIN/USDT:USDT`). The allowed-pair list grows with them for the guards; the executor trades them with the leverage capped to each coin's maximum |
+| `trading_mode` | normal | `[general]`. Starting mode. The Orders tab switches `normal` / `aggressive` live (loopback only, no restart) and `data/trading/trading_mode.json` remembers the last choice. `aggressive` always scans the top gainers and uses the two `scan_aggressive_*` values; open positions are never touched by a switch |
+| `scan_aggressive_min_quality` | 50 | `[general]`. Screener quality floor in aggressive mode |
+| `scan_aggressive_candidates` | 3 | `[general]`. Full analyses per candle in aggressive mode |
+| `scan_gainers_min_pct` | 10 | `[general]`. Minimum 24h change in percent for a gainer |
+| `scan_gainers_min_volume_usd` | 20000000 | `[general]`. Minimum 24h quote volume in USDT; filters thin coins with wide spreads |
+| `scan_gainers_max_pairs` | 5 | `[general]`. Maximum gainers added per candle, strongest first |
+| `scan_llm_candidates` | 2 | `[general]`. Maximum full LLM analyses per candle in rotation mode |
+| `scan_ai_screener` | true | `[general]`. One extra LLM call per candle (`PairSelector`) sees every scanned pair in one table and returns a bias, a 0-100 setup quality and a short reason for each, plus the pairs worth a full analysis in priority order. A reply without usable JSON falls back to the deterministic score order |
+| `scan_min_setup_quality` | 60 | `[general]`. Screener picks below this quality are not analysed |
+| `scan_target_move_pct` | 0.8 | `[general]`. Approximate take-profit distance in percent, quoted to the screener |
+| `scan_stop_move_pct` | 0.6 | `[general]`. Approximate stop distance in percent, quoted to the screener |
+| `reanalyze_after_close` | false | `[general]`. When a position closes (exchange stop/target booked from the executor journals, a reference exit, a phantom rollback) the bot analyses again at once instead of sleeping until the next candle close. A close that lands while an analysis is running is kept as a pending request, so the following wait returns immediately. Each re-analysis is one more LLM call |
 | `model_verbosity` | full | New-analysis detail: low (~400), medium (~1000), high (~2000), full (~8000 narrative output tokens) |
 | `provider` | `googleai` | AI provider (`local`, `googleai`, `openrouter`, `deepseek`, `opencode`, `all`; BlockRun is a fallback-chain member only). The live deployment runs `deepseek` |
 | `demo_quote_capital` | 10000 | Simulated capital (USDC) |

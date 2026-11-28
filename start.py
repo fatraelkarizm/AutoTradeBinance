@@ -33,6 +33,8 @@ from src.trading import (
     ExecutorHandler,
     PositionStatusMonitor,
 )
+from src.trading.pair_scanner import PairScanner
+from src.trading.pair_selector import PairSelector
 from src.utils.graceful_shutdown_manager import GracefulShutdownManager
 
 # pylint: disable=wrong-import-position
@@ -238,7 +240,7 @@ class CompositionRoot(ProvisioningMixin):
                 task,
                 description="[cyan]Stage 8/9 — Notification channels (Discord)...",
             )
-            notifiers = await self._provision_notifiers(utils)
+            notifiers = await self._provision_notifiers(utils, infra["session"])
             progress.update(task, completed=8)
 
             progress.update(
@@ -256,12 +258,18 @@ class CompositionRoot(ProvisioningMixin):
 
         self._display_startup_summary(apis, rag, trading, init_duration)
 
+        analyzer["engine"].prompt_builder.trading_mode = dashboard["trading_mode"]
+
         deps = {
             "exchange_manager": infra["exchange_manager"],
             "market_analyzer": analyzer["engine"],
             "trading_strategy": trading["strategy"],
             "discord_notifier": notifiers["notifier"],
-            "discord_task": notifiers["task"],
+            "discord_task": notifiers["task"]
+            or self._provision_telegram_controller(
+                notifiers["notifier"], dashboard["trading_mode"], dashboard["bot_control"]
+            ),
+            "bot_control": dashboard["bot_control"],
             "keyboard_handler": infra["keyboard_handler"],
             "rag_engine": rag,
             "coingecko_api": apis["coingecko"],
@@ -284,10 +292,22 @@ class CompositionRoot(ProvisioningMixin):
                 persistence=trading["persistence"],
                 config=self.config,
                 logger=self.logger,
+                trading_mode=dashboard["trading_mode"],
             ),
             "dashboard_server": dashboard["dashboard_server"],
             "dashboard_state": dashboard["dashboard_state"],
             "force_analysis_event": dashboard["force_analysis_event"],
+            "pair_scanner": PairScanner(
+                exchange_manager=infra["exchange_manager"],
+                logger=self.logger,
+                timeframe=self.config.TIMEFRAME,
+            ),
+            "trading_mode": dashboard["trading_mode"],
+            "pair_selector": PairSelector(
+                model_manager=models["manager"],
+                logger=self.logger,
+                config=self.config,
+            ),
         }
 
         return deps
@@ -346,6 +366,7 @@ class CompositionRoot(ProvisioningMixin):
                 reference_exits_enabled=dependencies["trading_strategy"].executor_query_available,
                 reference_exit_check_seconds=self.config.REFERENCE_EXIT_CHECK_SECONDS,
                 forward_local_close=bot.forward_local_exit_request,
+                on_position_closed=bot.request_reanalysis_after_close,
             )
 
         bot = CryptoTradingBot(

@@ -412,7 +412,8 @@ class BrainRouter:
         if not self.exchange_manager:
             return {"success": False, "error": "Exchange manager not available"}
         try:
-            symbol = self.config.CRYPTO_PAIR
+            position = await asyncio.to_thread(self.persistence.load_position) if self.persistence else None
+            symbol = position.symbol if position is not None else self.config.CRYPTO_PAIR
             exchange, _ = await self.exchange_manager.find_symbol_exchange(symbol)
             if not exchange:
                 return {"success": False, "error": f"No exchange found for {symbol}"}

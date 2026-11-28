@@ -20,6 +20,7 @@ FILL_VERIFICATION_DIVERGENT = "divergent"
 FILL_VERIFICATION_VERIFIED = "verified"
 FILL_VERIFICATION_UNAVAILABLE = "unavailable"
 MAX_MARKET_REFERENCE_WINDOW_SECONDS = 120.0
+MARKET_REFERENCE_SOURCES = frozenset({"binance_spot_agg_trades", "binance_futures_agg_trades"})
 MARKET_VERIFICATION_FIELDS = (
     "fill_verification", "reference_price", "deviation_pct", "reference_source",
     "fill_timestamp", "reference_timestamp", "reference_window_start", "reference_window_end",
@@ -52,7 +53,7 @@ def market_verification_is_verified(value: Any) -> bool:
 
     if not isinstance(value, dict) or value.get("fill_verification") != "verified":
         return False
-    if value.get("reference_source") != "binance_spot_agg_trades":
+    if value.get("reference_source") not in MARKET_REFERENCE_SOURCES:
         return False
     try:
         fill = datetime.fromisoformat(str(value["fill_timestamp"]).replace("Z", "+00:00"))

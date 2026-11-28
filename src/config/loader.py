@@ -34,6 +34,7 @@ class Config:
         self._env_vars = {}
         self._config_data = {}
         self._config_path = Path(config_path) if config_path is not None else CONFIG_INI_PATH
+        self._dynamic_pairs: set[str] = set()
         self._load_environment()
         self._load_ini_config()
         self._validate_required_keys()
@@ -315,6 +316,14 @@ class Config:
         return self.get_env("BOT_TOKEN_DISCORD")
 
     @property
+    def TELEGRAM_BOT_TOKEN(self):
+        return self.get_env("TELEGRAM_BOT_TOKEN")
+
+    @property
+    def TELEGRAM_CHAT_ID(self):
+        return self.get_env("TELEGRAM_CHAT_ID")
+
+    @property
     def MAIN_CHANNEL_ID(self):
         return self.get_env("MAIN_CHANNEL_ID")
 
@@ -459,6 +468,92 @@ class Config:
     def ENTRY_ORDER_TYPE(self) -> str:
 
         return self.get_config("general", "entry_order_type", "market").lower().strip()
+
+    @property
+    def TRADING_PAIRS(self) -> list[str]:
+
+        raw = self.get_config("general", "scan_pairs", "") or ""
+        items = raw if isinstance(raw, (list, tuple)) else str(raw).split(",")
+        pairs = [self.CRYPTO_PAIR]
+        for item in items:
+            pair = item.strip().upper()
+            if pair and pair not in pairs:
+                pairs.append(pair)
+        return pairs
+
+    @property
+    def ALLOWED_PAIRS(self) -> list[str]:
+
+        return [*self.TRADING_PAIRS, *sorted(self._dynamic_pairs - set(self.TRADING_PAIRS))]
+
+    def register_dynamic_pairs(self, pairs: list[str]) -> None:
+
+        self._dynamic_pairs.update(pair for pair in pairs if pair)
+
+    @property
+    def TRADING_MODE_DEFAULT(self) -> str:
+
+        return str(self.get_config("general", "trading_mode", "normal"))
+
+    @property
+    def SCAN_AGGRESSIVE_MIN_QUALITY(self) -> float:
+
+        return float(self.get_config("general", "scan_aggressive_min_quality", 50))
+
+    @property
+    def SCAN_AGGRESSIVE_CANDIDATES(self) -> int:
+
+        return max(1, int(self.get_config("general", "scan_aggressive_candidates", 3)))
+
+    @property
+    def SCAN_GAINERS_ENABLED(self) -> bool:
+
+        return self.get_config("general", "scan_gainers", False)
+
+    @property
+    def SCAN_GAINERS_MIN_PCT(self) -> float:
+
+        return float(self.get_config("general", "scan_gainers_min_pct", 10))
+
+    @property
+    def SCAN_GAINERS_MIN_VOLUME_USD(self) -> float:
+
+        return float(self.get_config("general", "scan_gainers_min_volume_usd", 20000000))
+
+    @property
+    def SCAN_GAINERS_MAX_PAIRS(self) -> int:
+
+        return max(1, int(self.get_config("general", "scan_gainers_max_pairs", 5)))
+
+    @property
+    def SCAN_LLM_CANDIDATES(self) -> int:
+
+        return max(1, int(self.get_config("general", "scan_llm_candidates", 2)))
+
+    @property
+    def SCAN_AI_SCREENER(self) -> bool:
+
+        return self.get_config("general", "scan_ai_screener", True)
+
+    @property
+    def SCAN_MIN_SETUP_QUALITY(self) -> float:
+
+        return float(self.get_config("general", "scan_min_setup_quality", 60))
+
+    @property
+    def SCAN_TARGET_MOVE_PCT(self) -> float:
+
+        return float(self.get_config("general", "scan_target_move_pct", 0.8))
+
+    @property
+    def SCAN_STOP_MOVE_PCT(self) -> float:
+
+        return float(self.get_config("general", "scan_stop_move_pct", 0.6))
+
+    @property
+    def REANALYZE_AFTER_CLOSE(self) -> bool:
+
+        return self.get_config("general", "reanalyze_after_close", False)
 
     @property
     def INCLUDE_COIN_DESCRIPTION(self) -> bool:

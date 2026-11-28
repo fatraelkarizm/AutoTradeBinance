@@ -125,6 +125,8 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
 
         try:
             expected_symbol = config.CRYPTO_PAIR if config else None
+            if config and self.current_position and self.current_position.symbol in config.ALLOWED_PAIRS:
+                expected_symbol = self.current_position.symbol
             state_warnings = self.persistence.validate_loaded_position(expected_symbol)
             for warning in state_warnings:
                 self.logger.warning("STARTUP STATE WARNING: %s", warning)

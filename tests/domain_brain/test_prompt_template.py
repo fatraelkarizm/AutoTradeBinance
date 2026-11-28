@@ -1349,3 +1349,36 @@ def test_the_previous_json_thesis_is_filtered_before_the_system_prompt():
 
     assert "Momentum is fading into the range." in prompt
     assert "PROVIDE EXACTLY ONE DECISION (BUY/SELL/HOLD/CLOSE/UPDATE)" not in prompt
+
+
+def test_scalping_playbook_is_appended_only_in_aggressive_mode():
+    from types import SimpleNamespace
+
+    from src.analyzer.prompts.prompt_builder import PromptBuilder
+    from src.analyzer.prompts.scalping_playbook import ScalpingPlaybook
+
+    builder = object.__new__(PromptBuilder)
+    base = "BASE PROMPT"
+    builder.trading_mode = None
+    assert builder._with_playbook(base) == base
+    builder.trading_mode = SimpleNamespace(mode="normal")
+    assert builder._with_playbook(base) == base
+    builder.trading_mode = SimpleNamespace(mode="aggressive")
+    assert builder._with_playbook(base) == f"{base}\n\n{ScalpingPlaybook.render()}"
+
+
+def test_scalping_playbook_keeps_hard_vetoes_and_the_rr_contract():
+    from src.analyzer.prompts.scalping_playbook import ScalpingPlaybook
+
+    text = ScalpingPlaybook.render()
+    assert_fragments(text, [
+        "SCALPING PLAYBOOK (ACTIVE)",
+        "HIGHER-TIMEFRAME ALIGNMENT",
+        "LONG is NOT allowed",
+        "SHORT is NOT allowed",
+        "HARD VETOES",
+        "RR_CHECK contract still applies",
+    ])
+    assert "MOMENTUM CHASE" not in text
+    for literal in ("15m", "4h", "1h", "BTC", "$1"):
+        assert literal not in text
